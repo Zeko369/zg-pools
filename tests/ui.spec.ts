@@ -80,9 +80,11 @@ test("theme defaults to System and follows live device appearance changes", asyn
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/agenda");
   const themes = page.getByRole("radiogroup", { name: "Tema", exact: true });
-  await expect(
-    themes.getByRole("radio", { name: "Sustav", exact: true }),
-  ).toHaveAttribute("aria-checked", "true");
+  await expect(themes).toHaveCSS("width", "94px");
+  await expect(themes).toHaveCSS("height", "34px");
+  const system = themes.getByRole("radio").first();
+  await expect(system).toHaveAccessibleName("Sustav");
+  await expect(system).toHaveAttribute("aria-checked", "true");
   await expect(page.locator("html")).toHaveClass("dark");
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
@@ -98,9 +100,7 @@ test("theme defaults to System and follows live device appearance changes", asyn
     "background-color",
     "rgb(255, 255, 255)",
   );
-  await expect(
-    themes.getByRole("radio", { name: "Sustav", exact: true }),
-  ).toHaveAttribute("aria-checked", "true");
+  await expect(system).toHaveAttribute("aria-checked", "true");
 });
 
 test("theme overrides persist across reloads, views, languages and owner settings", async ({

@@ -290,6 +290,11 @@ input:focus-visible {
   align-items: center;
   gap: 8px;
 }
+.theme-switcher button:focus-visible {
+  outline-color: var(--primary);
+  outline-offset: -1px;
+  box-shadow: none;
+}
 .owner-navigation {
   display: flex;
   flex-wrap: wrap;

@@ -7,9 +7,9 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useLanguage } from "./language-provider";
 
 const options = [
+  { value: "system", Icon: Monitor },
   { value: "light", Icon: Sun },
   { value: "dark", Icon: Moon },
-  { value: "system", Icon: Monitor },
 ] as const;
 
 export function ThemeSwitcher() {
@@ -21,9 +21,8 @@ export function ThemeSwitcher() {
   return (
     <ToggleGroup
       type="single"
-      size="sm"
-      variant="outline"
-      className="theme-switcher"
+      spacing={0.5}
+      className="theme-switcher shrink-0 rounded-full border border-foreground/15 p-0.5"
       aria-label={t.theme}
       value={mounted ? (theme ?? "") : ""}
       disabled={!mounted}
@@ -37,12 +36,9 @@ export function ThemeSwitcher() {
           value={value}
           aria-label={t.themes[value]}
           title={t.themes[value]}
-          className="min-h-10 min-w-9"
+          className="size-7 rounded-full p-0 text-muted-foreground hover:bg-foreground/10 hover:text-foreground data-[state=on]:bg-foreground/15 data-[state=on]:text-foreground"
         >
           <Icon aria-hidden="true" />
-          <span className="sr-only min-[851px]:not-sr-only">
-            {t.themes[value]}
-          </span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
