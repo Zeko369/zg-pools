@@ -83,6 +83,7 @@ export const POOLS: Pool[] = [
     url: "https://www.sportskiobjekti.hr/sportsko-rekreacijski-centar-salata/1346?tab=1361",
   },
 ];
+const HOME_URL = "https://www.sportskiobjekti.hr/";
 const MAX_SOURCE_SIZE = 3_000_000;
 async function sourceResponse(url: string) {
   const parsed = new URL(url);
@@ -195,6 +196,55 @@ export function extractPageContent(
     );
   return { text, pdfUrls: [...new Set(pdfUrls)].sort() };
 }
+/** Current homepage news about opening hours, e.g. holiday hours for every facility. */
+export function hoursArticleUrls(html: string): string[] {
+  const $ = cheerio.load(html);
+  const news = $(".news-item");
+  if (!news.length) console.warn("Official homepage has no news items");
+  const urls = news
+    .filter((_, el) => /radno vrijeme/i.test($(el).text()))
+    .map((_, el) => $(el).find("a[href]").first().attr("href"))
+    .get()
+    .map((href) => new URL(href, HOME_URL).href)
+    .filter((href) => href.startsWith(HOME_URL));
+  return [...new Set(urls)].slice(0, 3).sort();
+}
+/** The pool a heading or title names. Exact names win: Zimsko plivalište Mladost is not SP Mladost. */
+function namedPool(text: string) {
+  const words = ` ${text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim()} `;
+  if (words.includes(" klizališ")) return undefined;
+  const names = (name: string) => words.includes(` ${name.toLowerCase()} `);
+  return (
+    POOLS.find((pool) => names(pool.name)) ??
+    POOLS.find((pool) => names(pool.shortName))
+  );
+}
+const FACILITY_HEADING =
+  /^(bazeni?|bazenski kompleks|bk|sportski park|sp|sportsko[- ]rekreacijski centar|src|zimsko plivalište|klizališt[ea])( [^\d.,;]{1,60})?:?$/i;
+/** One facility's part of a site-wide article, so other pools and ice rinks never reach the parser. */
+export function extractHoursArticle(
+  html: string,
+  url: string,
+  poolId: string,
+): string | null {
+  const title = normalizeSource(cheerio.load(html)("h1").first().text());
+  const lines = extractPageContent(html, url).text.split("\n");
+  let current: string | undefined;
+  let sections = false;
+  const own = lines.filter((line) => {
+    if (FACILITY_HEADING.test(line)) {
+      current = namedPool(line)?.id;
+      sections ||= !!current;
+    }
+    return current === poolId;
+  });
+  // An article without facility sections counts only when its title names the pool.
+  const text = sections ? own : namedPool(title)?.id === poolId ? lines : [];
+  return text.length ? `${title}\n${text.join("\n")}` : null;
+}
 async function pdfText(bytes: Uint8Array) {
   // Lazy import keeps PDF/canvas work out of app startup and non-PDF requests.
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -220,19 +270,25 @@ async function pdfText(bytes: Uint8Array) {
   }
 }
 export async function scrapePoolContent({
+  id,
   url,
   noticesUrl,
-}: Pick<Pool, "url" | "noticesUrl">): Promise<string> {
+}: Pick<Pool, "id" | "url" | "noticesUrl">): Promise<string> {
+  const html = async (href: string) =>
+    new TextDecoder().decode(await sourceResponse(href));
   const page = async (href: string, options?: { tabOnly: boolean }) =>
-    extractPageContent(
-      new TextDecoder().decode(await sourceResponse(href)),
-      href,
-      options,
+    extractPageContent(await html(href), href, options);
+  const hoursArticles = async () =>
+    Promise.all(
+      hoursArticleUrls(await html(HOME_URL)).map(async (href) =>
+        extractHoursArticle(await html(href), href, id),
+      ),
     );
-  // A failed notices page fails the check: regular hours without it can be wrong.
-  const [main, notices] = await Promise.all([
+  // A failed notices page or article fails the check: regular hours without it can be wrong.
+  const [main, notices, articles] = await Promise.all([
     page(url),
     noticesUrl ? page(noticesUrl, { tabOnly: true }) : null,
+    hoursArticles(),
   ]);
   const pdfUrls = [
     ...new Set([...main.pdfUrls, ...(notices?.pdfUrls ?? [])]),
@@ -244,6 +300,11 @@ export async function scrapePoolContent({
         async (href) =>
           `OFFICIAL CITIZEN HOURS PDF:\n${normalizeSource(await pdfText(await sourceResponse(href)))}`,
       ),
+  );
+  documents.unshift(
+    ...articles
+      .filter((text) => text !== null)
+      .map((text) => `OFFICIAL SITE-WIDE HOURS ARTICLE:\n${text}`),
   );
   if (notices) documents.unshift(`OFFICIAL NOTICES TAB:\n${notices.text}`);
   // Hash semantic text, not HTML, PDF metadata, URLs or cache-busting query strings.
