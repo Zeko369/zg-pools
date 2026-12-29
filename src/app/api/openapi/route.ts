@@ -102,6 +102,11 @@ const schemas = {
       area: { type: "string" },
       color: { type: "string" },
       url: { type: "string", format: "uri" },
+      noticesUrl: {
+        type: "string",
+        format: "uri",
+        description: "Separate official page with dated changes, if any",
+      },
     },
   },
   Availability: {

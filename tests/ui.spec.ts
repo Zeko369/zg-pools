@@ -1231,3 +1231,33 @@ test("owner sees job counts, history, chart and responsive keyboard controls", a
     ),
   ).toBe(true);
 });
+
+test("hour-long calendar slots show lanes for one pool and names when overlaid", async ({
+  page,
+}) => {
+  const data = fixture();
+  const availability = data.results[0].data.availability;
+  for (const day of [
+    ...availability.currentWeek.days,
+    ...availability.nextWeek.days,
+  ])
+    day.pools = [
+      {
+        poolType: "olympic",
+        slots: [{ hours: "09:00 - 10:00", lanes: "8 pruga po širini (25 m)" }],
+      },
+    ];
+  await page.route("**/api/pools/*", (route) => route.fulfill({ json: data }));
+  await page.goto("/calendar?pool=bazenski-kompleks-svetice");
+  const slot = page.locator(
+    '.swim-event[data-pool-id="bazenski-kompleks-svetice"]',
+  );
+  await expect(slot.first().locator(".event-lanes")).toBeVisible();
+  await expect(slot.first().locator(".event-lanes")).toHaveText(
+    "8 pruga po širini (25 m)",
+  );
+  await expect(slot.first().locator("strong")).toBeHidden();
+  await page.goto("/calendar?pool=all");
+  await expect(slot.first().locator("strong")).toBeVisible();
+  await expect(slot.first().locator(".event-lanes")).toBeHidden();
+});

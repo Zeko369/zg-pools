@@ -1,7 +1,11 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { zodSchema } from "ai";
 import { getWeekDates, holidayForDate, zagrebDate } from "../src/lib/dates";
-import { extractPageContent, POOLS } from "../src/lib/pools";
+import {
+  extractPageContent,
+  POOLS,
+  scrapePoolContent,
+} from "../src/lib/pools";
 import {
   availabilityFromExtraction,
   ExtractionSchema,
@@ -32,6 +36,7 @@ function extraction(): Extraction {
       date: d.date,
       status: "open",
       reason: null,
+      window: null,
       pools: [
         {
           poolType: "olympic",
@@ -105,6 +110,18 @@ describe("sources and dates", () => {
       ),
     ).toThrow();
   });
+  test("a shared notices page contributes only its named tab", () => {
+    const html = `<button class="nav-link" data-bs-target="#objekt-tab5-pane">Radno vrijeme</button><div id="objekt-content"><div class="tab-pane active" id="objekt-tab4-pane"><p>31.12. Stara godina: 06:00 - 13:00 sati</p></div><div class="tab-pane" id="objekt-tab5-pane">Atletska staza 20:00-22:00</div></div>`;
+    const url = "https://www.sportskiobjekti.hr/centar/1?tab=4";
+    expect(extractPageContent(html, url, { tabOnly: true }).text).toBe(
+      "31.12. Stara godina: 06:00 - 13:00 sati",
+    );
+    expect(() =>
+      extractPageContent(html, url.replace("tab=4", "tab=9"), {
+        tabOnly: true,
+      }),
+    ).toThrow("missing schedule tabs");
+  });
   test("Šalata extraction includes the season closure and swimming tab, excluding skating", () => {
     const html = `<button class="nav-link" data-bs-target="#objekt-tab2-pane">Obavijesti</button><div id="objekt-content"><div class="tab-pane active" id="objekt-tab3-pane">Klizalište 09:00 - 22:00</div><div class="tab-pane" id="objekt-tab1361-pane">Radno vrijeme bazena za građanstvo 13:30 - 18:00</div><div class="tab-pane" id="objekt-tab2-pane">Kupališna sezona završava 13.rujna 2026.</div></div>`;
     const result = extractPageContent(
@@ -148,6 +165,42 @@ describe("sources and dates", () => {
     expect(
       fingerprint(page("a", "x", "x", undefined, "Zatvoreno 18.11.2026.")),
     ).not.toBe(original);
+  });
+});
+
+describe("separate notices page", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+  const svetice = POOLS.find((p) => p.id === "bazenski-kompleks-svetice")!;
+  const serve = (notices: () => Response) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) =>
+        String(input) === svetice.noticesUrl
+          ? notices()
+          : new Response(
+              `<div class="page-intro">Redovno radno vrijeme 06:00 - 20:00</div>`,
+            ),
+      { preconnect: realFetch.preconnect },
+    );
+  };
+  test("Svetice's dated changes reach the extracted source", async () => {
+    serve(
+      () =>
+        new Response(
+          `<div id="objekt-content"><div class="tab-pane" id="objekt-tab2347-pane"><p>31.12. Stara godina: 06:00 - 13:00</p></div></div>`,
+        ),
+    );
+    const body = await scrapePoolContent(svetice);
+    expect(body).toContain("Redovno radno vrijeme 06:00 - 20:00");
+    expect(body).toContain(
+      "OFFICIAL NOTICES TAB:\n31.12. Stara godina: 06:00 - 13:00",
+    );
+  });
+  test("an unavailable notices page fails the check instead of publishing regular hours", async () => {
+    serve(() => new Response("", { status: 503 }));
+    await expect(scrapePoolContent(svetice)).rejects.toThrow("HTTP 503");
   });
 });
 
@@ -266,6 +319,7 @@ describe("model output validation", () => {
     raw.days[0] = {
       date: raw.days[0].date,
       status: "unknown",
+      window: null,
       pools: [],
       reason: {
         hr: "Raspored nije objavljen",
@@ -293,6 +347,43 @@ describe("model output validation", () => {
     raw.days[0].pools[0].slots.push({ hours: "08:00 - 09:00", lanes: null });
     expect(() => availabilityFromExtraction("x", raw, now)).toThrow(
       "Overlapping",
+    );
+  });
+  test("a dated facility window trims that day's timetable and keeps its lanes", () => {
+    const raw = extraction();
+    const lanes = (n: number) => ({ hr: `${n} pruga`, en: `${n} lanes` });
+    raw.days[3].window = "06:30 - 13:00";
+    raw.days[3].pools = [
+      {
+        poolType: "olympic",
+        slots: [
+          { hours: "06:00 - 07:00", lanes: lanes(1) },
+          { hours: "09:00 - 10:00", lanes: lanes(8) },
+          { hours: "10:00 - 14:00", lanes: lanes(10) },
+          { hours: "14:00 - 15:00", lanes: lanes(5) },
+        ],
+      },
+      { poolType: "small", slots: [{ hours: "13:00 - 16:00", lanes: null }] },
+    ];
+    const days = availabilityFromExtraction("x", raw, now).currentWeek.days;
+    expect(days[3].pools).toEqual([
+      {
+        poolType: "olympic",
+        slots: [
+          { hours: "06:30 - 07:00", lanes: "1 pruga", lanesEn: "1 lanes" },
+          { hours: "09:00 - 10:00", lanes: "8 pruga", lanesEn: "8 lanes" },
+          { hours: "10:00 - 13:00", lanes: "10 pruga", lanesEn: "10 lanes" },
+        ],
+      },
+    ]);
+    expect(days[4].pools[0].slots[0].hours).toBe("06:30 - 20:00");
+    raw.days[3].window = "20:00 - 21:00";
+    expect(() => availabilityFromExtraction("x", raw, now)).toThrow(
+      "leaves no timetable hours",
+    );
+    raw.days[3].window = "do 13 sati";
+    expect(() => availabilityFromExtraction("x", raw, now)).toThrow(
+      "invalid facility window",
     );
   });
   test("children's hours are preserved separately from warm-up pool", () => {

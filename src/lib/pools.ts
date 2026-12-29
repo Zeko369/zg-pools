@@ -11,6 +11,8 @@ export interface Pool {
   shortName: string;
   area: string;
   url: string;
+  /** Separate official page tab with dated changes, when `url` does not contain it. */
+  noticesUrl?: string;
   color: string;
 }
 export const POOLS: Pool[] = [
@@ -21,6 +23,8 @@ export const POOLS: Pool[] = [
     area: "Maksimir",
     color: "teal",
     url: "https://www.sportskiobjekti.hr/bazenski-kompleks-svetice/1366",
+    noticesUrl:
+      "https://www.sportskiobjekti.hr/sportsko-rekreacijski-centar-svetice-i-bazenski-kompleks-svetice/1358?tab=2347",
   },
   {
     id: "bazen-spansko",
@@ -111,10 +115,14 @@ export function normalizeSource(text: string) {
     .filter(Boolean)
     .join("\n");
 }
-/** Only hours/about and notices tab bodies. Page chrome never enters the fingerprint. */
+/**
+ * Only hours/about and notices tab bodies. Page chrome never enters the fingerprint.
+ * `tabOnly` keeps just the tab named in the URL, for pages shared with other facilities.
+ */
 export function extractPageContent(
   html: string,
   url: string,
+  { tabOnly = false } = {},
 ): { text: string; pdfUrls: string[] } {
   const $ = cheerio.load(html);
   const container = $("#objekt-content").length
@@ -126,7 +134,7 @@ export function extractPageContent(
   const tabId = new URL(url).searchParams.get("tab");
   if (tabId && /^\d+$/.test(tabId)) selected.add(`objekt-tab${tabId}-pane`);
   $(".nav-link").each((_, el) => {
-    if (/radno vrijeme|obavijesti/i.test($(el).text())) {
+    if (!tabOnly && /radno vrijeme|obavijesti/i.test($(el).text())) {
       const target = $(el).attr("data-bs-target");
       if (target?.startsWith("#")) selected.add(target.slice(1));
     }
@@ -211,11 +219,24 @@ async function pdfText(bytes: Uint8Array) {
     await task.destroy();
   }
 }
-export async function scrapePoolContent(url: string): Promise<string> {
-  const { text, pdfUrls } = extractPageContent(
-    new TextDecoder().decode(await sourceResponse(url)),
-    url,
-  );
+export async function scrapePoolContent({
+  url,
+  noticesUrl,
+}: Pick<Pool, "url" | "noticesUrl">): Promise<string> {
+  const page = async (href: string, options?: { tabOnly: boolean }) =>
+    extractPageContent(
+      new TextDecoder().decode(await sourceResponse(href)),
+      href,
+      options,
+    );
+  // A failed notices page fails the check: regular hours without it can be wrong.
+  const [main, notices] = await Promise.all([
+    page(url),
+    noticesUrl ? page(noticesUrl, { tabOnly: true }) : null,
+  ]);
+  const pdfUrls = [
+    ...new Set([...main.pdfUrls, ...(notices?.pdfUrls ?? [])]),
+  ].sort();
   const documents = await Promise.all(
     pdfUrls
       .slice(0, 3)
@@ -224,8 +245,9 @@ export async function scrapePoolContent(url: string): Promise<string> {
           `OFFICIAL CITIZEN HOURS PDF:\n${normalizeSource(await pdfText(await sourceResponse(href)))}`,
       ),
   );
+  if (notices) documents.unshift(`OFFICIAL NOTICES TAB:\n${notices.text}`);
   // Hash semantic text, not HTML, PDF metadata, URLs or cache-busting query strings.
-  const result = `OFFICIAL FACILITY TAB CONTENT:\n${text}\n${documents.join("\n")}`;
+  const result = `OFFICIAL FACILITY TAB CONTENT:\n${main.text}\n${documents.join("\n")}`;
   if (result.length > 100_000)
     throw new Error("Combined timetable exceeds extraction limit");
   if (!/\d{1,2}[:.]\d{2}|zatvoren|ne radi/i.test(result))

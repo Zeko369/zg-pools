@@ -45,6 +45,7 @@ function parsed(name: string, now = base) {
         days: [...weeks.currentWeek.days, ...weeks.nextWeek.days].map((d) => ({
           date: d.date,
           status: "closed",
+          window: null,
           pools: [],
           reason: { hr: "Obnova", en: "Renovation" },
         })),

@@ -263,7 +263,7 @@ export function CalendarView({
                         <span>{slot.hours.replace(" - ", "–")}</span>
                         <small>{t.poolTypes[slot.poolType]}</small>
                         {slot.lanes && (
-                          <small>
+                          <small className="event-lanes">
                             {sourceText(slot.lanes, slot.lanesEn, language)}
                           </small>
                         )}
