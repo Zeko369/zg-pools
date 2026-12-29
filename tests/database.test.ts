@@ -46,6 +46,7 @@ function parsed(name: string, now = base) {
           date: d.date,
           status: "closed",
           window: null,
+          timetable: null,
           pools: [],
           reason: { hr: "Obnova", en: "Renovation" },
         })),

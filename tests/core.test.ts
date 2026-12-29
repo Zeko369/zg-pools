@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { zodSchema } from "ai";
 import { getWeekDates, holidayForDate, zagrebDate } from "../src/lib/dates";
 import {
+  extractHoursArticle,
   extractPageContent,
+  hoursArticleUrls,
   POOLS,
   scrapePoolContent,
 } from "../src/lib/pools";
@@ -37,6 +39,7 @@ function extraction(): Extraction {
       status: "open",
       reason: null,
       window: null,
+      timetable: null,
       pools: [
         {
           poolType: "olympic",
@@ -204,6 +207,73 @@ describe("separate notices page", () => {
   });
 });
 
+describe("site-wide hours articles", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+  const url = "https://www.sportskiobjekti.hr/radno-vrijeme-blagdani/896";
+  const news = (title: string, href: string) =>
+    `<div class="news-item"><a href="${href}"><img></a><div><a href="${href}">${title}</a><a href="${href}">Vidi više</a></div></div>`;
+  const home = `<ul><li><a href="/radno-vrijeme-staro/1">Radno vrijeme 2024.</a></li></ul>${news("Radno vrijeme objekata tijekom blagdana", "/radno-vrijeme-blagdani/896")}${news("Vrijeme je za sanjke!", "/sanjke/2")}${news("Radno vrijeme blagajne", "https://www.ulaznice.hr/3")}`;
+  const article = `<h1>Radno vrijeme objekata tijekom blagdana</h1><div class="page-intro">Donosimo pregled.<br><strong>BAZENI<br></strong>Bazeni&nbsp;Mladost<br><ul><li>31. 12.: 6:00 - 12:00</li></ul><hr>Bazen Iver<br><ul><li>31. 12. (Stara godina): 7:00 - 14:00</li></ul><hr>Zimsko plivalište Mladost<br><ul><li>31. 12.: ne radi</li></ul><hr><strong>KLIZALIŠTA<br></strong>Klizalište Šalata<br><ul><li>31. 12.: 11:30 - 13:30</li></ul></div>`;
+  const section = (id: string, html = article) =>
+    extractHoursArticle(html, url, id);
+  test("only current homepage news about opening hours is followed", () => {
+    expect(hoursArticleUrls(home)).toEqual([url]);
+  });
+  test("each pool gets only its own section, never another pool or an ice rink", () => {
+    const title = "Radno vrijeme objekata tijekom blagdana";
+    expect(section("bazen-iver")).toBe(
+      `${title}\nBazen Iver\n31. 12. (Stara godina): 7:00 - 14:00`,
+    );
+    expect(section("sportski-park-mladost")).toBe(
+      `${title}\nBazeni Mladost\n31. 12.: 6:00 - 12:00`,
+    );
+    expect(section("zimsko-plivaliste-mladost")).toContain("ne radi");
+    expect(section("zimsko-plivaliste-mladost")).not.toContain("6:00");
+    expect(section("src-salata")).toBeNull();
+    expect(section("bazen-jelkovec")).toBeNull();
+  });
+  test("an article about one facility reaches only the pool its title names", () => {
+    const single = (title: string) =>
+      `<h1>${title}</h1><div class="page-intro">Od 23.06. radi od 11:00 do 19:00.</div>`;
+    const salata = single("Radno vrijeme SRC Šalata od 23.-25.06.2025.");
+    expect(section("src-salata", salata)).toContain("11:00 do 19:00");
+    expect(section("bazen-iver", salata)).toBeNull();
+    expect(
+      section("src-salata", single("Radno vrijeme: Klizalište Šalata")),
+    ).toBeNull();
+  });
+  const iver = POOLS.find((p) => p.id === "bazen-iver")!;
+  const serve = (articleResponse: () => Response) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const href = String(input);
+        if (href === url) return articleResponse();
+        return new Response(
+          href === iver.url
+            ? `<div class="page-intro">ponedjeljak - petak 07:00-21:00</div>`
+            : home,
+        );
+      },
+      { preconnect: realFetch.preconnect },
+    );
+  };
+  test("holiday hours missing from the pool's own page still reach the extracted source", async () => {
+    serve(() => new Response(article));
+    const body = await scrapePoolContent(iver);
+    expect(body).toContain("ponedjeljak - petak 07:00-21:00");
+    expect(body).toContain("OFFICIAL SITE-WIDE HOURS ARTICLE:\n");
+    expect(body).toContain("31. 12. (Stara godina): 7:00 - 14:00");
+    expect(body).not.toContain("6:00 - 12:00");
+  });
+  test("an unavailable article fails the check instead of publishing regular hours", async () => {
+    serve(() => new Response("", { status: 503 }));
+    await expect(scrapePoolContent(iver)).rejects.toThrow("HTTP 503");
+  });
+});
+
 describe("owner access", () => {
   const secret = "unit-test-owner-key";
   const issuedAt = now.getTime();
@@ -306,6 +376,24 @@ describe("model output validation", () => {
     expect(data.currentWeek.days[0].day).toBe("Ponedjeljak");
     expect(data.nextWeek.days[6].holidayName).toBe("Svi sveti");
   });
+  test("rejects a day filled in from another weekday's timetable", () => {
+    const raw = extraction();
+    const accepts = (day: number, heading: string) => {
+      raw.days.forEach((d) => (d.timetable = null));
+      raw.days[day].timetable = heading;
+      return () => availabilityFromExtraction("Jelkovec", raw, now);
+    };
+    expect(accepts(3, "Ponedjeljak, srijeda, petak")).toThrow(
+      "another weekday's timetable for 22.10.2026",
+    );
+    expect(accepts(3, "Utorak, četvrtak")).not.toThrow();
+    expect(accepts(4, "Ponedjeljak,srijeda i petak")).not.toThrow();
+    // Ranges, general headings and holidays are not second-guessed.
+    expect(accepts(1, "Pon-Pet")).not.toThrow();
+    expect(accepts(1, "od ponedjeljka do petka")).not.toThrow();
+    expect(accepts(1, "Radnim danom")).not.toThrow();
+    expect(accepts(13, "Subota, blagdan")).not.toThrow();
+  });
   test("rejects duplicate dates and incorrect years", () => {
     let raw = extraction();
     raw.days[0].date = raw.days[1].date;
@@ -320,6 +408,7 @@ describe("model output validation", () => {
       date: raw.days[0].date,
       status: "unknown",
       window: null,
+      timetable: null,
       pools: [],
       reason: {
         hr: "Raspored nije objavljen",

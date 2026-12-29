@@ -45,6 +45,12 @@ const ParsedDaySchema = z.object({
     .describe(
       "Facility-wide HH:MM - HH:MM hours a notice gives for this specific date, else null. The app trims the slots to it.",
     ),
+  timetable: z
+    .string()
+    .nullable()
+    .describe(
+      'Weekday or holiday heading in the source whose hours apply to this date, copied exactly, for example "Utorak, četvrtak"; null when not open or there is no heading',
+    ),
   pools: z.array(PoolScheduleSchema),
 });
 export const ExtractionSchema = z.object({
@@ -127,6 +133,15 @@ function withinWindow(
     }))
     .filter((pool) => pool.slots.length);
 }
+const WEEKDAYS = ["pon", "uto", "sri", "čet", "pet", "sub", "ned"];
+/** False only when a plain list such as "Ponedjeljak, srijeda, petak" leaves the weekday out. */
+function headingCovers(heading: string, weekday: number) {
+  const words = heading.toLowerCase().split(/[^\p{L}]+/u);
+  if (/[-–]/.test(heading) || words.some((w) => /^(od|do|osim)$/.test(w)))
+    return true; // Ranges and exceptions are left to the parser.
+  const named = WEEKDAYS.filter((day) => words.some((w) => w.startsWith(day)));
+  return !named.length || named.includes(WEEKDAYS[weekday]);
+}
 /** Deterministic validation: no missing dates, invented weekdays or invalid time intervals. */
 export function availabilityFromExtraction(
   poolName: string,
@@ -144,8 +159,17 @@ export function availabilityFromExtraction(
   const makeWeek = (week: WeekDates): WeekSchedule => ({
     weekStart: week.monday,
     weekEnd: week.sunday,
-    days: week.days.map((info) => {
+    days: week.days.map((info, weekday) => {
       const parsed = extraction.days.find((d) => d.date === info.date)!;
+      const holiday = holidayForDate(info.date);
+      if (
+        !holiday &&
+        parsed.timetable &&
+        !headingCovers(parsed.timetable, weekday)
+      )
+        throw new Error(
+          `Parser used another weekday's timetable for ${info.date}`,
+        );
       if (parsed.status !== "open" && parsed.pools.length)
         throw new Error("Closed/unknown date cannot have bookable hours");
       if (
@@ -191,7 +215,6 @@ export function availabilityFromExtraction(
         }
         return { poolType: pool.poolType, slots };
       });
-      const holiday = holidayForDate(info.date);
       return {
         day: info.name,
         date: info.date,
@@ -244,7 +267,7 @@ export async function parsePoolAvailability(
     schema: ExtractionSchema,
     providerOptions: {
       openai: {
-        reasoningEffort: "medium",
+        reasoningEffort: "high",
         store: false,
         strictJsonSchema: true,
       },
@@ -258,16 +281,19 @@ export async function parsePoolAvailability(
 Rules:
 - Extract citizen/recreational swimming ONLY. Exclude wellness, sauna, gym, athletics, classes, club training, and building/office opening hours.
 - "olympic" means veliki/olimpijski/main pool even if it is 25m or 33m. "small" means mali/srednji/rasplivavanje pools. "children" means explicitly dječji/children-only pool (not a generic mali pool). "diving" means bazen za skokove. Keep children-only hours separate from the warm-up pool. Use timetable column headers as the authority for classification: MALI BAZEN remains small even if the facility description mentions children. Include children only when a separate timetable explicitly gives dječji/children-only hours. Never invent an extra type from general facility descriptions or from the phrase svi bazeni; that phrase applies only to types actually listed in the timetable. Combine srednji/mali when their hours match; put any differences in lanes text.
+- Keep each slot's lanes text short: only the lane count, lane length or part of the pool for that slot, for example "14 pruga" or "2 pruge x 50 m". Put general remarks (lane counts may vary, swimmers only) in notices once, and leave out the pool's physical dimensions.
 - Preserve separate intervals, lane restrictions and pool-type differences. Normalize time to HH:MM - HH:MM. Empty pools for closed AND unknown dates. status=open only when there is published evidence.
-- Read table row/column headings and merged-cell annotations. Mon/Wed/Fri and Tue/Thu groupings must be applied to correct dates. Multiple hours in one cell mean multiple slots, not a single continuous interval.
+- Read table row/column headings and merged-cell annotations. Mon/Wed/Fri and Tue/Thu groupings must be applied to correct dates. For each open date, first copy the heading that names its weekday into timetable, then take hours and lanes only from under that heading, including on shortened dates. If pool types use different headings, copy the most specific weekday one. Multiple hours in one cell mean multiple slots, not a single continuous interval. When one row covers several pools and gives each its own hours, use each pool's own hours; the row's overall hours are not every pool's hours. For example Mladost's "06:00 - 08:00 sati, cijeli mali bazen" means the small pool is public only 06:00 - 08:00 that day, even though the row starts with 06:00 - 20:00.
 - Respect explicit years, validity ranges and dates. A dated current notice overrides an older regular schedule only for its covered dates. Never reapply a 2025 closure in 2026. Source order alone is not chronology.
 - A recurring timetable without a validity end remains valid unless superseded. When a temporary dated timetable ends, use an explicitly published regular timetable if present. If no timetable covers a date, status=unknown with explanation; do not extrapolate a dated PDF past its end.
 - Apply holidays using the supplied holiday facts. Named yearly holiday closures are recurring rules, not single-year notices. Distinguish closure of a pool from closure of wellness or a terrace. If holiday hours are not specified, status=unknown rather than assuming regular hours.
 - An ongoing construction closure means status=closed until explicit reopening, even if historical hours appear. For partial closures keep only available hours and explain restrictions. Prefer a specific dated modification over generic rules.
-- window is null unless a notice gives one facility-wide opening interval for that exact date. Never put weekly, seasonal or single-pool hours in it.
+- window is null unless a notice or article gives one facility-wide opening interval for that exact date. Never put weekly, seasonal or single-pool hours in it.
+- For every facility, when a date has such an interval, put it in window and state it in the reason, without describing how slots were trimmed. If the date is not a supplied holiday, the weekday timetable in force on that date still decides which pools and lanes are public: copy that weekday's complete slots and lanes for every pool type unchanged, and the app trims them to the window. Never widen a pool type's slots to fill the window. On a supplied holiday use the timetable's holiday (blagdan) hours and lanes instead of the weekday's.
+- The site-wide hours article covers all facilities; only this facility's part is included. Its dates belong to the period named in its title. Apply its dated hours even when the facility's own tabs do not mention those dates; if the facility's own current notice gives different hours for the same date, the facility's notice wins. Ignore an article whose period has passed.
 - A dated end of the swimming season means status=closed after that date until a published reopening. Never reuse summer swimming hours outside that season, or confuse winter ice-skating hours with swimming. Respect the notice's year; do not carry an old season-end notice into a later year's season.
 - Špansko: public pool hours are different from Wellness. The large pool changes from 21:30 to 20:00 on 16 October 2026; preserve the small pool's separate finish time.
-- Jelkovec: the 12–31 October 2026 notice changes small-pool midday opening to 12:00; the older undated regular schedule says 10:00. Apply the dated notice only during its interval. Christmas/New Year/Easter/All Saints closures override holiday-hour rules.
+- Jelkovec: notices carry a complete dated timetable (for example "28.12.2026.-05.01.2027.") that differs from the undated regular one mainly in when the small pool reopens at midday. Compare every date with that interval: from its first through its last day, both included, use only the dated timetable; outside it use the regular one. Christmas/New Year/Easter/All Saints closures override holiday-hour rules.
 - Svetice: the PDF repeats the same start times under two weekday headings with different lane counts, first "Ponedjeljak, Srijeda, Petak", then "Utorak, Četvrtak". Take every row for a date, including a shortened one, only from the group naming its weekday.
 - Svetice: the notices tab lists one facility-wide window per date (for example "31.12.: 06:00 - 13:00"), while the PDF has the per-pool slots and lanes. Put that window in the date's window field. If the date is not a supplied holiday, copy that weekday's complete regular slots and lanes unchanged; the app trims them to the window. On a supplied holiday the weekday timetable does not apply: give every pool type in the timetable the whole window as one slot, with lanes stating that the lane allocation is not published. The window for a specific date overrides the PDF's general holiday hours. Always state the window in the reason, without describing how slots were trimmed.
 - Output every reason, alert, notice and lane restriction as paired Croatian (hr) and English (en) text. Translate the same facts faithfully, including every restriction, number, date and time; retain proper facility names. Do not add advice or facts in either language. If the source is ambiguous mark unknown and explain in both languages; never silently resolve uncertainty into open/closed.
