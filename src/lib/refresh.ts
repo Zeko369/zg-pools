@@ -65,7 +65,7 @@ export async function refreshPool(
       [poolId, now],
     );
     attempted = true;
-    const body = await dependencies.scrape(pool.url);
+    const body = await dependencies.scrape(pool);
     hash = sourceHash(body);
     const scope = scheduleScope(now);
     // Persist a changed source even if parsing subsequently fails, so it can be inspected.

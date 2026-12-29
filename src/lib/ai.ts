@@ -39,6 +39,12 @@ const ParsedDaySchema = z.object({
   reason: BilingualTextSchema.nullable().describe(
     "Closure reason, dated exception, or why hours are unknown, in both languages; null for ordinary hours",
   ),
+  window: z
+    .string()
+    .nullable()
+    .describe(
+      "Facility-wide HH:MM - HH:MM hours a notice gives for this specific date, else null. The app trims the slots to it.",
+    ),
   pools: z.array(PoolScheduleSchema),
 });
 export const ExtractionSchema = z.object({
@@ -94,6 +100,33 @@ export function intervalMinutes(hours: string): [number, number] | null {
     end = eh * 60 + em;
   return end > start ? [start, end] : null;
 }
+/** Trim a day's timetable to a published facility-wide window; empty pools disappear. */
+function withinWindow(
+  pools: Extraction["days"][number]["pools"],
+  window: string,
+) {
+  const limits = intervalMinutes(window);
+  if (!limits)
+    throw new Error(`Parser returned invalid facility window: ${window}`);
+  const [opens, closes] = window.split(" - ");
+  return pools
+    .map((pool) => ({
+      ...pool,
+      slots: pool.slots.flatMap((slot) => {
+        const interval = intervalMinutes(slot.hours);
+        if (!interval) return [slot]; // Rejected by the interval validation below.
+        if (interval[1] <= limits[0] || interval[0] >= limits[1]) return [];
+        const [from, to] = slot.hours.split(" - ");
+        return [
+          {
+            ...slot,
+            hours: `${interval[0] < limits[0] ? opens : from} - ${interval[1] > limits[1] ? closes : to}`,
+          },
+        ];
+      }),
+    }))
+    .filter((pool) => pool.slots.length);
+}
 /** Deterministic validation: no missing dates, invented weekdays or invalid time intervals. */
 export function availabilityFromExtraction(
   poolName: string,
@@ -120,12 +153,18 @@ export function availabilityFromExtraction(
         (!parsed.pools.length || parsed.pools.some((p) => !p.slots.length))
       )
         throw new Error("Open date must have hours");
+      const available =
+        parsed.status === "open" && parsed.window
+          ? withinWindow(parsed.pools, parsed.window)
+          : parsed.pools;
+      if (parsed.status === "open" && !available.length)
+        throw new Error("Facility window leaves no timetable hours");
       if (
         new Set(parsed.pools.map((p) => p.poolType)).size !==
         parsed.pools.length
       )
         throw new Error("Duplicate pool types");
-      const pools = parsed.pools.map((pool) => {
+      const pools = available.map((pool) => {
         const slots = pool.slots
           .map((slot) => {
             if (!intervalMinutes(slot.hours))
@@ -225,9 +264,12 @@ Rules:
 - A recurring timetable without a validity end remains valid unless superseded. When a temporary dated timetable ends, use an explicitly published regular timetable if present. If no timetable covers a date, status=unknown with explanation; do not extrapolate a dated PDF past its end.
 - Apply holidays using the supplied holiday facts. Named yearly holiday closures are recurring rules, not single-year notices. Distinguish closure of a pool from closure of wellness or a terrace. If holiday hours are not specified, status=unknown rather than assuming regular hours.
 - An ongoing construction closure means status=closed until explicit reopening, even if historical hours appear. For partial closures keep only available hours and explain restrictions. Prefer a specific dated modification over generic rules.
+- window is null unless a notice gives one facility-wide opening interval for that exact date. Never put weekly, seasonal or single-pool hours in it.
 - A dated end of the swimming season means status=closed after that date until a published reopening. Never reuse summer swimming hours outside that season, or confuse winter ice-skating hours with swimming. Respect the notice's year; do not carry an old season-end notice into a later year's season.
 - Špansko: public pool hours are different from Wellness. The large pool changes from 21:30 to 20:00 on 16 October 2026; preserve the small pool's separate finish time.
 - Jelkovec: the 12–31 October 2026 notice changes small-pool midday opening to 12:00; the older undated regular schedule says 10:00. Apply the dated notice only during its interval. Christmas/New Year/Easter/All Saints closures override holiday-hour rules.
+- Svetice: the PDF repeats the same start times under two weekday headings with different lane counts, first "Ponedjeljak, Srijeda, Petak", then "Utorak, Četvrtak". Take every row for a date, including a shortened one, only from the group naming its weekday.
+- Svetice: the notices tab lists one facility-wide window per date (for example "31.12.: 06:00 - 13:00"), while the PDF has the per-pool slots and lanes. Put that window in the date's window field. If the date is not a supplied holiday, copy that weekday's complete regular slots and lanes unchanged; the app trims them to the window. On a supplied holiday the weekday timetable does not apply: give every pool type in the timetable the whole window as one slot, with lanes stating that the lane allocation is not published. The window for a specific date overrides the PDF's general holiday hours. Always state the window in the reason, without describing how slots were trimmed.
 - Output every reason, alert, notice and lane restriction as paired Croatian (hr) and English (en) text. Translate the same facts faithfully, including every restriction, number, date and time; retain proper facility names. Do not add advice or facts in either language. If the source is ambiguous mark unknown and explain in both languages; never silently resolve uncertainty into open/closed.
 
 <official-source>\n${rawContent}\n</official-source>`,

@@ -1457,6 +1457,20 @@ input:focus-visible {
 .compact-event span {
   font-size: 10px;
 }
+/* One pool on screen: an hour-long slot has room for lanes, not a repeated name. */
+.week-calendar:not(.overlap-calendar)
+  .compact-event:not(.short-event):has(.event-lanes)
+  strong {
+  display: none;
+}
+.week-calendar:not(.overlap-calendar)
+  .compact-event:not(.short-event)
+  .event-lanes {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .short-event {
   padding-top: 2px;
 }
