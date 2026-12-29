@@ -39,7 +39,6 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgresql://pools:${POSTGRES_PASSWORD}@postgres:5432/pools
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
       POOLS_API_SECRET: ${POOLS_API_SECRET:-}
     ports:
       - "127.0.0.1:${APP_PORT:-3000}:3000"

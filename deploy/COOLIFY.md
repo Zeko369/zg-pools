@@ -1,7 +1,8 @@
 # Production services
 
-All three resources live in the existing zg-pools project/environment on
-`coolify-worker-01`. Keep them together on the private `coolify` Docker network.
+Keep a single Coolify project and environment. Web (including the API and MCP)
+and Postgres run on `coolify-worker-01`. The only worker runs on
+`coolify-office-01`. Each server has its own `coolify` Docker network.
 
 | Resource | Coolify UUID | Configuration |
 | --- | --- | --- |
@@ -10,10 +11,28 @@ All three resources live in the existing zg-pools project/environment on
 | Database: `zg-pools-postgres` | `0cueioiywd9qvryylrsasanq` | Managed `postgres:17-alpine`, database/user `pools`, persistent volume, public access disabled |
 
 Configure the same internal `DATABASE_URL` as a **runtime-only** secret on web and
-worker. Keep `OPENAI_API_KEY` runtime-only too; it is used by the worker and by an
-authenticated manual source check on web. Neither secret belongs in Git, build
-arguments, or images. The optional owner key `POOLS_API_SECRET` is configured only
-on web. Coolify stores and injects the credentials.
+worker. Only the worker needs `OPENAI_API_KEY`. Only web needs `POOLS_API_SECRET`.
+Keep credentials in Coolify, out of Git, build arguments and images.
+
+## Private database connection
+
+The worker's Coolify Docker run options map the database container name to
+the Hetzner host's Tailscale IPv4 address with `--add-host`. Keep this override
+on the office worker only. Do not publish any ports or enable a proxy there.
+The web app continues to use Docker DNS directly.
+
+On Hetzner, `zg-pools-db.socket` listens on the Tailscale address, port 5432,
+bound to `tailscale0`. It starts with the network device and denies all sources
+except the office host's Tailscale IPv4 /32. For each accepted connection,
+`zg-pools-db@.service` runs `/usr/local/libexec/zg-pools-db`, which checks the
+peer again, resolves the running database container on the private Docker
+network and drops privileges before forwarding TCP. Postgres authenticates
+each session. Preserve these files and the two units in `/etc/systemd/system`
+when rebuilding that host. If addresses change, update both checks, the
+listener and the worker mapping as appropriate. Verify with `systemctl status
+zg-pools-db.socket` and `ss -lnt 'sport = :5432'` before deploying.
+
+## Deployment
 
 The worker applies `db/migrations` before starting pg-boss. Both services should
 auto-deploy from `main`; build and update the worker before switching a fresh
@@ -33,9 +52,16 @@ advances `checked_at` without adding a `pool_extractions` row. The worker checks
 on boot as well as every 15 minutes from 05:00 through 21:00. It retries source or
 validation failures while keeping the last good schedule.
 
-For rollback, retain the previous web/worker images and the database volume. A
-web rollback to the previous implementation temporarily restores its old
-request-driven cache; the database remains recoverable for the next release.
+Owner refreshes use the same exclusive source queue and cooldown. Web never
+starts a scheduler. Verify one live worker, two cron entries, successful checks
+for all eight pools and a non-partial public response after a move.
+
+For a host rollback, pause worker auto-deploy, drain active jobs and stop the
+office worker. Confirm it is gone before migrating that same application back
+to the Hetzner destination without volumes. Remove the office host mapping,
+deploy once and restore auto-deploy. Leave the database volume in place.
+Disable the private socket when no longer needed. Check official-site
+reachability first since the Hetzner network previously timed out.
 
 ## MCP, documentation and observability
 

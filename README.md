@@ -68,7 +68,7 @@ Set a long random `POOLS_API_SECRET` on the server, then open [`/owner`](https:/
 
 Guests have no manual refresh button. The server action checks owner access on every refresh, so calling it directly cannot bypass the restriction. The session uses a signed, HttpOnly, SameSite=Strict cookie (Secure in production); the key is never stored in the cookie or browser storage. Rotating `POOLS_API_SECRET` invalidates existing sessions and API bearer tokens. Without it, manual refresh is disabled.
 
-**Manual refresh cooldown: 60 seconds per pool, shared across all web and worker processes through Postgres.** An owner refresh checks the source immediately; it still skips AI if the relevant content and week are unchanged.
+**Manual refresh cooldown: 60 seconds per pool.** Both owner actions and authenticated API refreshes enqueue work on the same exclusive per-pool queue as scheduled checks. The web process waits up to 150 seconds for the first attempt, then returns the saved snapshots. Checks still pending at timeout are marked stale in that response. The worker skips AI if the relevant content and week are unchanged.
 
 ## Background refresh and durable cache
 

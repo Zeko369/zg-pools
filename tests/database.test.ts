@@ -7,12 +7,14 @@ import {
   mock,
   test,
 } from "bun:test";
+import { PgBoss } from "pg-boss";
 import { database, closeDatabase } from "../src/lib/db";
 import { migrate } from "../src/lib/migrate";
 import { refreshPool, scheduleScope } from "../src/lib/refresh";
 import { availabilityFromExtraction } from "../src/lib/ai";
 import { getWeekDates } from "../src/lib/dates";
 import {
+  requestSourceChecks,
   startJobs,
   CHECK_POOL_QUEUE,
   CHECK_ALL_QUEUE,
@@ -23,7 +25,7 @@ import { trackedModelFetch } from "../src/lib/model-metrics";
 import { getJobReport } from "../src/lib/job-report";
 
 mock.module("server-only", () => ({}));
-const { getPoolData } = await import("../src/lib/data");
+const { getPoolData, getPoolResults } = await import("../src/lib/data");
 const integration = process.env.TEST_DATABASE_URL ? describe : describe.skip;
 const poolId = "bazen-spansko";
 const usage = {
@@ -327,6 +329,58 @@ integration(
       expect(results.every((r) => r.status === "updated")).toBe(true);
       expect((await getJobReport()).summary.ai.requests).toBe(8);
     });
+
+    test("owner refreshes join the worker queue and read the resulting snapshot", async () => {
+      const boss = new PgBoss(process.env.DATABASE_URL!);
+      await boss.start();
+      try {
+        await boss.createQueue(CHECK_POOL_QUEUE, { policy: "exclusive" });
+        await getPoolResults({ poolId });
+        expect(await boss.findJobs(CHECK_POOL_QUEUE)).toHaveLength(0);
+        // A stopped worker leaves one pending job, even with repeated requests.
+        for (let i = 0; i < 2; i++)
+          expect(await requestSourceChecks([poolId], 0)).toEqual(
+            new Set([poolId]),
+          );
+        const jobs = await boss.findJobs(CHECK_POOL_QUEUE);
+        expect(jobs).toHaveLength(1);
+        expect(jobs[0].data).toEqual({ poolId, trigger: "manual" });
+        expect(await boss.getSchedules()).toHaveLength(0);
+        await boss.deleteQueuedJobs(CHECK_POOL_QUEUE);
+
+        const seen: string[] = [];
+        await boss.work<{ poolId: string; trigger: string }>(
+          CHECK_POOL_QUEUE,
+          async ([job]) => {
+            seen.push(job.data.poolId);
+            return refreshPool(
+              job.data.poolId,
+              {
+                scrape: async () => "manual fixture",
+                parse: async (name) => parsed(name),
+              },
+              base,
+              { jobId: job.id, trigger: job.data.trigger },
+            );
+          },
+        );
+        const [result] = await getPoolResults({ force: true, poolId });
+        expect(result.data?.fetchedAt).toBe(base.toISOString());
+        expect(seen).toEqual([poolId]);
+        const [completed] = await boss.findJobs(CHECK_POOL_QUEUE);
+        expect(completed.state).toBe("completed");
+        expect(
+          (
+            await database().query(
+              "SELECT trigger, job_id FROM pool_refresh_runs",
+            )
+          ).rows,
+        ).toEqual([{ trigger: "manual", job_id: completed.id }]);
+      } finally {
+        await boss.deleteQueue(CHECK_POOL_QUEUE);
+        await boss.stop();
+      }
+    }, 15_000);
 
     test("pg-boss stores timezone-aware cron, executes fan-out, deduplicates and persists the schedules", async () => {
       const seen = new Set<string>();

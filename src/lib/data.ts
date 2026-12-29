@@ -2,7 +2,8 @@ import "server-only";
 import { POOLS, type Pool } from "./pools";
 import type { PoolAvailability } from "./ai";
 import { database } from "./db";
-import { refreshPool, scheduleScope } from "./refresh";
+import { scheduleScope } from "./refresh";
+import { requestSourceChecks } from "./jobs";
 import { sourceCheckIsStale } from "./cache-policy";
 
 export interface PoolData {
@@ -19,20 +20,9 @@ export interface PoolResult {
   error: string | null;
 }
 
-export async function getPoolData(
-  poolId: string,
-  options: { force?: boolean } = {},
-): Promise<PoolData> {
+export async function getPoolData(poolId: string): Promise<PoolData> {
   const pool = POOLS.find((p) => p.id === poolId);
   if (!pool) throw new Error(`Pool not found: ${poolId}`);
-  if (options.force) {
-    // Owner checks use the database lock, cooldown and content fingerprint too.
-    try {
-      await refreshPool(poolId);
-    } catch {
-      /* Read the retained snapshot below. */
-    }
-  }
   const {
     rows: [row],
   } = await database().query(
@@ -58,24 +48,31 @@ export async function getPoolData(
 export async function getPoolResults(
   options: { force?: boolean; poolId?: string } = {},
 ): Promise<PoolResult[]> {
+  const pools = POOLS.filter((p) => !options.poolId || p.id === options.poolId);
+  let pending = new Set<string>();
+  if (options.force && pools.length) {
+    const ids = pools.map((pool) => pool.id);
+    try {
+      pending = await requestSourceChecks(ids);
+    } catch {
+      console.error("Could not confirm manual source checks");
+      pending = new Set(ids);
+    }
+  }
   return Promise.all(
-    POOLS.filter((p) => !options.poolId || p.id === options.poolId).map(
-      async (pool) => {
-        try {
-          return {
-            pool,
-            data: await getPoolData(pool.id, options),
-            error: null,
-          };
-        } catch {
-          return {
-            pool,
-            data: null,
-            error:
-              "Raspored trenutačno nije dostupan. Provjerite službeni izvor.",
-          };
-        }
-      },
-    ),
+    pools.map(async (pool) => {
+      try {
+        const data = await getPoolData(pool.id);
+        if (pending.has(pool.id)) data.stale = true;
+        return { pool, data, error: null };
+      } catch {
+        return {
+          pool,
+          data: null,
+          error:
+            "Raspored trenutačno nije dostupan. Provjerite službeni izvor.",
+        };
+      }
+    }),
   );
 }

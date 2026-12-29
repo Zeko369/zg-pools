@@ -1,4 +1,6 @@
 import { PgBoss } from "pg-boss";
+import { setTimeout as delay } from "node:timers/promises";
+import { database } from "./db";
 import { POOLS } from "./pools";
 import { TIME_ZONE } from "./dates";
 import { refreshPool } from "./refresh";
@@ -9,6 +11,46 @@ export const REFRESH_SCHEDULES = [
   { key: "quarter-hour", cron: "*/15 5-20 * * *" },
   { key: "last-check", cron: "0 21 * * *" },
 ];
+
+// The web process only submits jobs. It must never register cron, run migrations
+// or fall back to fetching sources when the worker is down.
+export async function requestSourceChecks(poolIds: string[], waitMs = 150_000) {
+  const db = database();
+  const producer = new PgBoss({
+    db: { executeSql: (sql, values) => db.query(sql, values) },
+    migrate: false,
+    supervise: false,
+    schedule: false,
+    registerInstance: false,
+  });
+  producer.on("error", () => console.error("Could not queue source checks"));
+  try {
+    await producer.start();
+    await producer.insert(
+      CHECK_POOL_QUEUE,
+      poolIds.map((poolId) => ({
+        data: { poolId, trigger: "manual" },
+        singletonKey: poolId,
+      })),
+    );
+  } finally {
+    await producer.stop();
+  }
+
+  // An exclusive queue may have coalesced this request with an existing
+  // check. Wait for those keys too, but never block on a delayed retry.
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const { rows } = await db.query<{ singleton_key: string }>(
+      `SELECT singleton_key FROM pgboss.job WHERE name = $1
+       AND singleton_key = ANY($2::text[]) AND state IN ('created', 'active')`,
+      [CHECK_POOL_QUEUE, poolIds],
+    );
+    if (!rows.length || Date.now() >= deadline)
+      return new Set(rows.map((row) => row.singleton_key));
+    await delay(1000);
+  }
+}
 
 export async function startJobs(handler = refreshPool) {
   if (!process.env.DATABASE_URL)
