@@ -1080,6 +1080,30 @@ test("one slow pool does not delay other schedules and failed pools can be retri
   await expect(page.locator(".schedule-errors")).toHaveCount(0);
 });
 
+test("mobile hour labels stay above overlapping slots after scrolling to another day", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/pools/*", (route) =>
+    route.fulfill({ json: fixture() }),
+  );
+  await page.goto("/calendar?pool=all");
+  await expect(page.locator(".swim-event").first()).toBeVisible();
+  await page.locator(".calendar-scroll").evaluate((calendar) => {
+    calendar.scrollIntoView({ block: "start" });
+    const day = calendar.querySelector(".time-day")!;
+    calendar.scrollLeft = day.getBoundingClientRect().width;
+  });
+
+  const hour = page.locator(".time-axis").getByText("10:00", { exact: true });
+  expect(
+    await hour.evaluate((label) => {
+      const { x, y, width, height } = label.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === label;
+    }),
+  ).toBe(true);
+});
+
 test("mobile week starts around today, controls sit above views, and storage errors are harmless", async ({
   page,
 }) => {

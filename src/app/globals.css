@@ -536,6 +536,8 @@ input:focus-visible {
 }
 .time-day {
   position: relative;
+  /* Keep raised slots and the current-time marker below the sticky hour column. */
+  isolation: isolate;
   border-left: 1px solid var(--line);
 }
 .calendar-now {
