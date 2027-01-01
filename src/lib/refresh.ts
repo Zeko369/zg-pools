@@ -3,6 +3,7 @@ import { database } from "./db";
 import { getWeekDates } from "./dates";
 import { PARSER_MODEL, parsePoolAvailability } from "./ai";
 import { POOLS, scrapePoolContent } from "./pools";
+import { scheduleChanges, type ScheduleChanges } from "./changes";
 
 // Bump when extraction rules, source selection or the output schema change.
 export const PARSER_VERSION = "luna-v5-postgres";
@@ -93,6 +94,14 @@ export async function refreshPool(
       runId,
       client,
     );
+    const changes: ScheduleChanges | null = previous.availability
+      ? scheduleChanges(
+          previous.availability,
+          availability,
+          previous.source_hash !== hash,
+          now,
+        )
+      : null;
     await client.query("BEGIN");
     transaction = true;
     await client.query(
@@ -100,6 +109,12 @@ export async function refreshPool(
       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [poolId, hash, scope, availability, PARSER_MODEL, usage, now],
     );
+    if (changes)
+      await client.query(
+        `INSERT INTO pool_changes (pool_id, previous_source_hash, source_hash, changes, observed_at)
+        VALUES ($1, $2, $3, $4, $5)`,
+        [poolId, previous.source_hash, hash, changes, now],
+      );
     await client.query(
       `UPDATE pool_state SET source_hash = $2, scope = $3, availability = $4,
       model = $5, extracted_at = $6, checked_at = $6, last_error = NULL WHERE pool_id = $1`,
@@ -112,7 +127,12 @@ export async function refreshPool(
     await client.query("COMMIT");
     transaction = false;
     outcome = "updated";
-    return { status: "updated" as const, sourceHash: hash };
+    // The worker logs this result, so a change also appears in its output.
+    return {
+      status: "updated" as const,
+      sourceHash: hash,
+      ...(changes ? { changes } : {}),
+    };
   } catch (error) {
     if (transaction) await client.query("ROLLBACK");
     if (attempted)

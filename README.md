@@ -99,7 +99,13 @@ FROM pool_source_versions ORDER BY observed_at DESC;
 -- Every successful extraction, its output and reported token usage.
 SELECT pool_id, source_hash, scope, usage, extracted_at
 FROM pool_extractions ORDER BY extracted_at DESC;
+
+-- Change history: only checks whose published schedule differs from the previous one.
+SELECT pool_id, observed_at, changes
+FROM pool_changes ORDER BY observed_at DESC;
 ```
+
+`changes` holds `days` (each with its `date` and full `before`/`after` schedule) plus `added`/`removed` Croatian texts for `alerts` and `notices`. The worker also prints it in that check's log line. Past dates and dates newly entering the fortnight are not changes. When the source text is identical, as in the weekly re-extraction, only status and hours are compared, so model rephrasing adds no history. After a source edit, reworded text is recorded. `previous_source_hash` and `source_hash` join to `pool_source_versions` for the original text.
 
 ## Deployment
 

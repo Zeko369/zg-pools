@@ -45,7 +45,9 @@ Check `pool_state` for source-check freshness and failures, `pool_source_version
 for relevant source body changes, and `pool_extractions` for outputs and reported
 usage. `pgboss.schedule` holds the two Europe/Zagreb cron entries; `pgboss.job`
 holds completion/retry/failure history. pg-boss prunes its jobs after seven days;
-source revisions and extraction history remain durable.
+source revisions, extraction history and `pool_changes` remain durable. The last one
+gets a row only when a published schedule differs from the previous one, starting
+with migration 003; earlier results are not backfilled.
 
 Public schedule GETs never trigger scraping or AI. An unchanged source check
 advances `checked_at` without adding a `pool_extractions` row. The worker checks

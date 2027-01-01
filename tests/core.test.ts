@@ -17,6 +17,7 @@ import {
 } from "../src/lib/ai";
 import { sourceCheckIsStale } from "../src/lib/cache-policy";
 import { sourceHash } from "../src/lib/refresh";
+import { scheduleChanges } from "../src/lib/changes";
 import {
   detectLanguage,
   holidayName,
@@ -492,6 +493,102 @@ describe("model output validation", () => {
     expect(
       availabilityFromExtraction("Svetice", raw, now).currentWeek.days[0].pools,
     ).toHaveLength(3);
+  });
+});
+describe("schedule change history", () => {
+  // `now` is Saturday 24.10.2026; the fortnight is 19.10.–01.11.
+  const schedule = (edit: (raw: Extraction) => void = () => {}, at = now) => {
+    const raw = extraction();
+    const weeks = getWeekDates(at);
+    [...weeks.currentWeek.days, ...weeks.nextWeek.days].forEach((day, i) => {
+      raw.days[i].date = day.date;
+    });
+    edit(raw);
+    return availabilityFromExtraction("Bazen", raw, at);
+  };
+  const day = (raw: Extraction, date: string) =>
+    raw.days.find((d) => d.date === date)!;
+
+  test("an identical result is not a change, whatever order the model lists pools in", () => {
+    const small = {
+      poolType: "small" as const,
+      slots: [{ hours: "08:00 - 10:00", lanes: null }],
+    };
+    const before = schedule((raw) => raw.days[6].pools.push(small));
+    const after = schedule((raw) => raw.days[6].pools.unshift(small));
+    expect(scheduleChanges(before, after, true, now)).toBeNull();
+  });
+
+  test("records the old and new day plus added and removed notices", () => {
+    const before = schedule((raw) => {
+      raw.alerts = [{ hr: "Stara obavijest", en: "Old notice" }];
+    });
+    const after = schedule((raw) => {
+      raw.alerts = [{ hr: "Nova obavijest", en: "New notice" }];
+      day(raw, "26.10.2026").pools[0].slots[0].hours = "06:30 - 13:00";
+    });
+    const changes = scheduleChanges(before, after, true, now)!;
+    expect(changes.days).toHaveLength(1);
+    expect(changes.days[0]).toMatchObject({
+      date: "26.10.2026",
+      before: { pools: [{ slots: [{ hours: "06:30 - 20:00" }] }] },
+      after: { pools: [{ slots: [{ hours: "06:30 - 13:00" }] }] },
+    });
+    expect(changes.alerts).toEqual({
+      added: ["Nova obavijest"],
+      removed: ["Stara obavijest"],
+    });
+    expect(changes.notices).toEqual({ added: [], removed: [] });
+  });
+
+  test("dates already past are ignored; today is not", () => {
+    const edited = (date: string) =>
+      schedule((raw) => {
+        day(raw, date).pools[0].slots[0].hours = "06:30 - 13:00";
+      });
+    expect(
+      scheduleChanges(schedule(), edited("23.10.2026"), true, now),
+    ).toBeNull();
+    expect(
+      scheduleChanges(schedule(), edited("24.10.2026"), true, now)?.days,
+    ).toHaveLength(1);
+  });
+
+  test("a new week compares only the dates both schedules cover", () => {
+    const monday = new Date("2026-10-26T08:00:00Z");
+    const after = (hours: string, date: string) =>
+      schedule((raw) => {
+        day(raw, date).pools[0].slots[0].hours = hours;
+      }, monday);
+    expect(
+      scheduleChanges(
+        schedule(),
+        after("06:30 - 13:00", "02.11.2026"),
+        false,
+        monday,
+      ),
+    ).toBeNull();
+    expect(
+      scheduleChanges(
+        schedule(),
+        after("06:30 - 13:00", "27.10.2026"),
+        false,
+        monday,
+      )?.days.map((d) => d.date),
+    ).toEqual(["27.10.2026"]);
+  });
+
+  test("rephrased text counts only when the source itself changed", () => {
+    const text = (hr: string) =>
+      schedule((raw) => {
+        const target = day(raw, "26.10.2026");
+        target.reason = { hr, en: "Same" };
+        target.pools[0].slots[0].lanes = { hr, en: "Same" };
+        raw.alerts = [{ hr, en: "Same" }];
+      });
+    const [before, after] = [text("Skraćeno"), text("Skraćeno vrijeme")];
+    expect(scheduleChanges(before, after, false, now)).toBeNull();
+    expect(scheduleChanges(before, after, true, now)?.days).toHaveLength(1);
   });
 });
 describe("background cache freshness", () => {
