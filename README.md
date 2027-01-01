@@ -171,6 +171,8 @@ Public tools are `list_pools`, `get_schedules` (optional `poolId`, `week`, `date
 
 Open **[`/owner/jobs`](https://zg-pools.zeko.run/owner/jobs)** and sign in with the owner key. The read-only dashboard shows 24-hour counters, a seven-day cache/AI chart, individual source checks, pool freshness, scheduled cron entries and recent pg-boss jobs. `GET /api/jobs` returns the same report with an owner cookie or Bearer token. A separate pg-boss dashboard service is not required for these metrics. For process/build logs, use the existing `zg-pools-worker` application in Coolify.
 
+**Schedule changes** on that page lists the latest 30 rows of `pool_changes`: which dates changed, the old and new hours, and alerts or notices added or removed. Source wording is shown in Croatian, as published. "Same source, read again" marks a different result from identical source text. This list is not part of `/api/jobs`.
+
 A **cache hit** is a source check whose relevant normalized content, week and parser version match the saved extraction. **Cooldown** and **busy** skips are counted separately. Visitor/API reads only read Postgres and do not count as source checks.
 
 **AI requests** count actual SDK HTTP attempts, including automatic retries, HTTP/network failures, and responses whose output later fails local validation. Token usage is captured from the model response before schedule validation. Missing usage is reported explicitly; requests are not necessarily billable simply because an attempt was made. Provider cached-input tokens are different from source-cache hits; reasoning tokens are already included in output tokens.

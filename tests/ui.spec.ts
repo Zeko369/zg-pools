@@ -3,6 +3,7 @@ import { POOLS } from "../src/lib/pools";
 import { getWeekDates, type DayInfo } from "../src/lib/dates";
 import type { WeekSchedule } from "../src/lib/ai";
 import { createOwnerSession } from "../src/lib/owner-session";
+import { Client } from "pg";
 const runtimeErrors: string[] = [];
 test.beforeEach(({ page }) => {
   runtimeErrors.length = 0;
@@ -1249,6 +1250,102 @@ test("owner sees job counts, history, chart and responsive keyboard controls", a
     page.getByRole("heading", { name: "Job runs", exact: true }),
   ).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+});
+
+test("owner sees schedule changes, newest first, with the old and new hours", async ({
+  page,
+  context,
+}) => {
+  test.skip(
+    !process.env.UI_TEST_DATABASE_URL,
+    "Set an isolated UI_TEST_DATABASE_URL to verify stored changes",
+  );
+  const day = (date: string, hours: string) => ({
+    day: "Ponedjeljak",
+    date,
+    status: "open",
+    isHoliday: false,
+    pools: [
+      { poolType: "olympic", slots: [{ hours, lanes: "8 pruga" }] },
+      { poolType: "small", slots: [{ hours: "08:00 - 10:00" }] },
+    ],
+  });
+  const none = { added: [], removed: [] };
+  const changed = (hours: string, dates: string[], added: string[]) => ({
+    days: dates.map((date) => ({
+      date,
+      before: day(date, "06:30 - 20:00"),
+      after: day(date, hours),
+    })),
+    alerts: { added, removed: [] },
+    notices: none,
+  });
+  const db = new Client({ connectionString: process.env.UI_TEST_DATABASE_URL });
+  await db.connect();
+  try {
+    for (const id of ["bazen-spansko", "bazen-jelkovec"])
+      await db.query(
+        "INSERT INTO pool_state (pool_id) VALUES ($1) ON CONFLICT DO NOTHING",
+        [id],
+      );
+    await db.query("DELETE FROM pool_changes");
+    await db.query(
+      `INSERT INTO pool_changes (pool_id, previous_source_hash, source_hash, changes, observed_at)
+      VALUES ('bazen-jelkovec', 'a', 'a', $1, now() - interval '1 day'),
+             ('bazen-spansko', 'a', 'b', $2, now())`,
+      [
+        changed("07:00 - 20:00", ["04.01.2027"], []),
+        changed(
+          "06:30 - 13:00",
+          ["04.01.2027", "06.01.2027"],
+          ["Bazen je skraćeno otvoren."],
+        ),
+      ],
+    );
+  } finally {
+    await db.end();
+  }
+  await context.addCookies([
+    {
+      name: "pools-owner",
+      value: createOwnerSession("playwright-only-owner-key"),
+      url: "http://127.0.0.1:3017",
+    },
+  ]);
+  await page.goto("/owner");
+  await page.getByRole("link", { name: /Promjene rasporeda/ }).click();
+  await expect(page).toHaveURL(/\/owner\/jobs#changes$/);
+  const entries = page.locator("#changes .change-entry");
+  await expect(entries).toHaveCount(2);
+  const [latest, older] = [entries.nth(0), entries.nth(1)];
+  await expect(latest.locator("summary")).toContainText(
+    "2 days changed · 1 notice change",
+  );
+  await expect(latest.getByRole("cell")).toHaveText([
+    "Mon 04.01., Wed 06.01.",
+    "Main pool: 06:30 - 20:00 (8 pruga)",
+    "Main pool: 06:30 - 13:00 (8 pruga)",
+  ]);
+  await expect(latest).toContainText("Bazen je skraćeno otvoren.");
+  await expect(older.locator("summary")).toContainText(
+    "Same source, read again",
+  );
+  await expect(older.getByRole("table")).toBeHidden();
+  await older.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(older.getByRole("table")).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Old and new hours stay side by side on a phone, without sideways scrolling.
+  expect(
+    await latest
+      .locator('[data-slot="table-container"]')
+      .evaluate((el) => el.scrollWidth <= el.clientWidth),
+  ).toBe(true);
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth + 1,

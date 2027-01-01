@@ -57,6 +57,11 @@ export default async function OwnerPage({
               →
             </Link>
           </p>
+          <p>
+            <Link href="/owner/jobs#changes">
+              {language === "hr" ? "Promjene rasporeda" : "Schedule changes"} →
+            </Link>
+          </p>
           <form action={signOutOwner}>
             <Button type="submit">{t.signOut}</Button>
           </form>
