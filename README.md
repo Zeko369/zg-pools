@@ -171,7 +171,7 @@ Public tools are `list_pools`, `get_schedules` (optional `poolId`, `week`, `date
 
 Open **[`/owner/jobs`](https://zg-pools.zeko.run/owner/jobs)** and sign in with the owner key. The read-only dashboard shows 24-hour counters, a seven-day cache/AI chart, individual source checks, pool freshness, scheduled cron entries and recent pg-boss jobs. `GET /api/jobs` returns the same report with an owner cookie or Bearer token. A separate pg-boss dashboard service is not required for these metrics. For process/build logs, use the existing `zg-pools-worker` application in Coolify.
 
-**Schedule changes** on that page lists the latest 30 rows of `pool_changes`: which dates changed, the old and new hours, and alerts or notices added or removed. Source wording is shown in Croatian, as published. "Same source, read again" marks a different result from identical source text. This list is not part of `/api/jobs`.
+**Schedule changes** on that page lists `pool_changes`, newest first. By default it shows only changes to hours or open/closed status, with old and new hours side by side; **Everything** (`?changes=all`) adds reworded notices, reasons and lane details. Slots split differently over the same hours do not count as an hours change. Both views read the same rows, and nothing is deleted. Source wording is shown in Croatian, as published. "Same source, read again" marks a different result from identical source text. This list is not part of `/api/jobs`.
 
 A **cache hit** is a source check whose relevant normalized content, week and parser version match the saved extraction. **Cooldown** and **busy** skips are counted separately. Visitor/API reads only read Postgres and do not count as source checks.
 

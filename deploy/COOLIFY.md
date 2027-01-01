@@ -47,7 +47,8 @@ usage. `pgboss.schedule` holds the two Europe/Zagreb cron entries; `pgboss.job`
 holds completion/retry/failure history. pg-boss prunes its jobs after seven days;
 source revisions, extraction history and `pool_changes` remain durable. The last one
 gets a row only when a published schedule differs from the previous one, starting
-with migration 003; earlier results are not backfilled.
+with migration 003. Changes from 16 November to 29 December 2026 were backfilled once
+from `pool_extractions` on 1 January 2027.
 
 Public schedule GETs never trigger scraping or AI. An unchanged source check
 advances `checked_at` without adding a `pool_extractions` row. The worker checks
