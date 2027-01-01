@@ -2,6 +2,13 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { hasOwnerSession } from "@/lib/owner";
 import { getJobReport } from "@/lib/job-report";
+import {
+  describeDays,
+  getChangeHistory,
+  HISTORY_LIMIT,
+  type ChangeRecord,
+} from "@/lib/change-history";
+import { parseDate } from "@/lib/dates";
 import { POOLS } from "@/lib/pools";
 import {
   Card,
@@ -27,7 +34,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 const number = (n: number) => n.toLocaleString("en-GB");
-const time = (iso: string | null) =>
+const time = (iso: string | Date | null) =>
   iso
     ? new Date(iso).toLocaleString("en-GB", {
         timeZone: "Europe/Zagreb",
@@ -49,9 +56,101 @@ const statusName: Record<string, string> = {
   running: "Running",
 };
 
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const weekday = (date: string) =>
+  parseDate(date).toLocaleDateString("en-GB", {
+    timeZone: "UTC",
+    weekday: "short",
+  });
+
+function ChangeLines({ lines }: { lines: string[] }) {
+  return lines.length ? (
+    <ul lang="hr">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  ) : (
+    "—"
+  );
+}
+
+function ChangeEntry({ entry, open }: { entry: ChangeRecord; open: boolean }) {
+  const { days, alerts, notices } = entry.changes;
+  const texts = [
+    ["Alert added", alerts.added],
+    ["Alert removed", alerts.removed],
+    ["Notice added", notices.added],
+    ["Notice removed", notices.removed],
+  ] as const;
+  const textCount = texts.reduce((sum, [, list]) => sum + list.length, 0);
+  return (
+    <details className="change-entry" open={open}>
+      <summary>
+        <span className="job-nowrap">{time(entry.observed_at)}</span>
+        <strong>{pool(entry.pool_id)}</strong>
+        <span className="change-summary">
+          {[
+            days.length ? `${count(days.length, "day")} changed` : null,
+            textCount ? count(textCount, "notice change") : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </span>
+        {entry.source_changed ? null : (
+          <Badge variant="secondary">Same source, read again</Badge>
+        )}
+      </summary>
+      {days.length ? (
+        <Table className="change-days">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Dates</TableHead>
+              <TableHead>Before</TableHead>
+              <TableHead>After</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {describeDays(days).map((group) => (
+              <TableRow key={group.dates[0]}>
+                <TableCell>
+                  {group.dates
+                    .map((date) => `${weekday(date)} ${date.slice(0, 6)}`)
+                    .join(", ")}
+                </TableCell>
+                <TableCell>
+                  <ChangeLines lines={group.before} />
+                </TableCell>
+                <TableCell>
+                  <ChangeLines lines={group.after} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      ) : null}
+      {textCount ? (
+        <dl className="change-texts">
+          {texts.flatMap(([label, list]) =>
+            list.map((text) => (
+              <div key={`${label}:${text}`}>
+                <dt>{label}</dt>
+                <dd lang="hr">{text}</dd>
+              </div>
+            )),
+          )}
+        </dl>
+      ) : null}
+    </details>
+  );
+}
+
 export default async function JobRunsPage() {
   if (!(await hasOwnerSession())) redirect("/owner?next=/owner/jobs");
-  const report = await getJobReport();
+  const [report, history] = await Promise.all([
+    getJobReport(),
+    getChangeHistory(),
+  ]);
   const { summary } = report;
   const max = Math.max(
     1,
@@ -198,6 +297,29 @@ export default async function JobRunsPage() {
           </CardContent>
         </Card>
       </section>
+      <Card id="changes">
+        <CardHeader>
+          <CardTitle>
+            <h2>Schedule changes</h2>
+          </CardTitle>
+          <CardDescription>
+            Latest {HISTORY_LIMIT} checks where a pool’s published schedule
+            differed from the previous one. Checks with the same result are not
+            listed.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {history.map((entry, index) => (
+            <ChangeEntry key={entry.id} entry={entry} open={index === 0} />
+          ))}
+          {!history.length ? (
+            <p className="jobs-note">
+              No changes recorded yet. The next time a pool’s published hours or
+              notices change, it will appear here.
+            </p>
+          ) : null}
+        </CardContent>
+      </Card>
       <Card>
         <CardHeader>
           <CardTitle>

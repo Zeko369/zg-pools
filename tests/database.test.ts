@@ -23,6 +23,7 @@ import {
 import { POOLS } from "../src/lib/pools";
 import { trackedModelFetch } from "../src/lib/model-metrics";
 import { getJobReport } from "../src/lib/job-report";
+import { getChangeHistory } from "../src/lib/change-history";
 
 mock.module("server-only", () => ({}));
 const { getPoolData, getPoolResults } = await import("../src/lib/data");
@@ -204,6 +205,16 @@ integration(
 
       await check(4, "B", "Obnova"); // Reverting is a change too.
       expect(await history()).toHaveLength(2);
+      const shown = await getChangeHistory();
+      expect(shown.map((entry) => entry.observed_at)).toEqual([
+        later(4),
+        later(3),
+      ]);
+      expect(shown[1]).toMatchObject({
+        pool_id: poolId,
+        source_changed: true,
+        changes: row.changes,
+      });
     });
 
     test("two simultaneous workers share a database lock and owner checks honor the cooldown", async () => {

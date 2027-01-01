@@ -2261,12 +2261,30 @@ input:focus-visible {
 .job-chart-bars { display: flex; align-items: end; justify-content: center; gap: 4px; height: 120px; width: 100%; border-bottom: 1px solid var(--border); }
 .job-chart-bars span { width: min(18px, 40%); border-radius: 3px 3px 0 0; }
 .job-chart-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.change-entry { border-top: 1px solid var(--border); font-size: 14px; }
+.change-entry:last-child { border-bottom: 1px solid var(--border); }
+.change-entry > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 2px; cursor: pointer; list-style: none; }
+.change-entry > summary::-webkit-details-marker { display: none; }
+.change-entry > summary::before { content: "›"; width: 10px; color: var(--muted-foreground); }
+.change-entry[open] > summary::before { content: "⌄"; }
+.change-entry > summary .job-nowrap { font-variant-numeric: tabular-nums; }
+.change-summary { color: var(--muted-foreground); }
+.change-days { margin-bottom: 14px; table-layout: fixed; }
+.change-days th:first-child { width: 24%; }
+.change-days td { white-space: normal; vertical-align: top; overflow-wrap: anywhere; }
+.change-days ul { display: flex; flex-direction: column; gap: 4px; }
+.change-texts { display: flex; flex-direction: column; gap: 10px; padding: 0 8px 16px; }
+.change-texts dt { color: var(--muted-foreground); font-size: 12px; }
 @media (max-width: 720px) {
  .developer-page { padding: 24px 14px 40px; gap: 20px; }
  .developer-nav { gap: 12px; font-size: 13px; }
  .job-stats { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
  .job-overview-grid { grid-template-columns: minmax(0,1fr); }
  .job-stat-value { font-size: 30px; }
+ .change-days tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+ .change-days th { height: auto; padding-bottom: 6px; }
+ .change-days th:first-child { display: none; }
+ .change-days td:first-child { grid-column: 1 / -1; padding-bottom: 0; font-weight: 550; }
  .job-stats [data-slot="card-header"], .job-stats [data-slot="card-content"] { padding-left: 16px; padding-right: 16px; }
 }
 

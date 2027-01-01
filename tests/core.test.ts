@@ -18,6 +18,7 @@ import {
 import { sourceCheckIsStale } from "../src/lib/cache-policy";
 import { sourceHash } from "../src/lib/refresh";
 import { scheduleChanges } from "../src/lib/changes";
+import { describeDays } from "../src/lib/change-history";
 import {
   detectLanguage,
   holidayName,
@@ -589,6 +590,45 @@ describe("schedule change history", () => {
     const [before, after] = [text("Skraćeno"), text("Skraćeno vrijeme")];
     expect(scheduleChanges(before, after, false, now)).toBeNull();
     expect(scheduleChanges(before, after, true, now)?.days).toHaveLength(1);
+  });
+
+  test("history shows only differing lines and groups dates that changed alike", () => {
+    const small = {
+      poolType: "small" as const,
+      slots: [{ hours: "08:00 - 10:00", lanes: null }],
+    };
+    const dates = ["26.10.2026", "28.10.2026"];
+    const before = schedule((raw) =>
+      dates.forEach((date) => day(raw, date).pools.push(small)),
+    );
+    const after = schedule((raw) => {
+      for (const date of dates) {
+        day(raw, date).pools.push(small);
+        day(raw, date).pools[0].slots[0] = {
+          hours: "06:30 - 13:00",
+          lanes: { hr: "4 pruge", en: "4 lanes" },
+        };
+      }
+      Object.assign(day(raw, "30.10.2026"), {
+        status: "closed",
+        reason: { hr: "Natjecanje", en: "Competition" },
+        pools: [],
+      });
+    });
+    expect(
+      describeDays(scheduleChanges(before, after, true, now)!.days),
+    ).toEqual([
+      {
+        dates,
+        before: ["Main pool: 06:30 - 20:00"],
+        after: ["Main pool: 06:30 - 13:00 (4 pruge)"],
+      },
+      {
+        dates: ["30.10.2026"],
+        before: ["Open", "Main pool: 06:30 - 20:00"],
+        after: ["Closed", "Natjecanje"],
+      },
+    ]);
   });
 });
 describe("background cache freshness", () => {
