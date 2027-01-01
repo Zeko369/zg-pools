@@ -10,7 +10,7 @@ import {
 import { PgBoss } from "pg-boss";
 import { database, closeDatabase } from "../src/lib/db";
 import { migrate } from "../src/lib/migrate";
-import { refreshPool, scheduleScope } from "../src/lib/refresh";
+import { refreshPool, scheduleScope, sourceHash } from "../src/lib/refresh";
 import { availabilityFromExtraction } from "../src/lib/ai";
 import { getWeekDates } from "../src/lib/dates";
 import {
@@ -76,7 +76,7 @@ integration(
     });
     beforeEach(async () => {
       await database().query(
-        "TRUNCATE pool_ai_calls, pool_refresh_runs, pool_extractions, pool_source_versions, pool_state RESTART IDENTITY",
+        "TRUNCATE pool_changes, pool_ai_calls, pool_refresh_runs, pool_extractions, pool_source_versions, pool_state RESTART IDENTITY",
       );
     });
     afterAll(closeDatabase);
@@ -159,6 +159,51 @@ integration(
         ).status,
       ).toBe("updated");
       expect((await getPoolData(poolId)).stale).toBe(false);
+    });
+
+    test("history gets a row only when the published schedule differs", async () => {
+      const check = (minute: number, body: string, reason: string) =>
+        refreshPool(
+          poolId,
+          {
+            scrape: async () => body,
+            parse: async (name: string) => {
+              const result = parsed(name);
+              for (const week of ["currentWeek", "nextWeek"] as const)
+                for (const day of result.availability[week].days)
+                  day.reason = reason;
+              return result;
+            },
+          },
+          later(minute),
+        );
+      const history = async () =>
+        (
+          await database().query(
+            "SELECT previous_source_hash, source_hash, changes, observed_at FROM pool_changes ORDER BY id",
+          )
+        ).rows;
+      await check(0, "A", "Obnova"); // First result: nothing to compare with.
+      await check(1, "A", "Obnova"); // Unchanged source.
+      await check(2, "B", "Obnova"); // New text, same schedule.
+      expect(await history()).toEqual([]);
+
+      const changed = await check(3, "C", "Obnova do proljeća");
+      const [row, ...rest] = await history();
+      expect(rest).toEqual([]);
+      expect(row).toMatchObject({
+        previous_source_hash: sourceHash("B"),
+        source_hash: sourceHash("C"),
+        observed_at: later(3),
+      });
+      expect(row.changes.days.at(-1)).toMatchObject({
+        before: { reason: "Obnova" },
+        after: { reason: "Obnova do proljeća" },
+      });
+      expect(changed).toMatchObject({ changes: row.changes });
+
+      await check(4, "B", "Obnova"); // Reverting is a change too.
+      expect(await history()).toHaveLength(2);
     });
 
     test("two simultaneous workers share a database lock and owner checks honor the cooldown", async () => {
