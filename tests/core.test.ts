@@ -14,11 +14,12 @@ import {
   intervalMinutes,
   PARSER_MODEL,
   type Extraction,
+  type PoolAvailability,
 } from "../src/lib/ai";
 import { sourceCheckIsStale } from "../src/lib/cache-policy";
 import { sourceHash } from "../src/lib/refresh";
 import { scheduleChanges } from "../src/lib/changes";
-import { describeDays } from "../src/lib/change-history";
+import { describeDays, hoursHistory } from "../src/lib/change-history";
 import {
   detectLanguage,
   holidayName,
@@ -616,7 +617,7 @@ describe("schedule change history", () => {
       });
     });
     expect(
-      describeDays(scheduleChanges(before, after, true, now)!.days),
+      describeDays(scheduleChanges(before, after, true, now)!.days, true),
     ).toEqual([
       {
         dates,
@@ -627,6 +628,61 @@ describe("schedule change history", () => {
         dates: ["30.10.2026"],
         before: ["Open", "Main pool: 06:30 - 20:00"],
         after: ["Closed", "Natjecanje"],
+      },
+    ]);
+  });
+
+  test("the hours view drops rewording, lane details and differently split slots", () => {
+    const slot = (hours: string, lanes: string) => ({
+      hours,
+      lanes: { hr: lanes, en: lanes },
+    });
+    const slots = (raw: Extraction, date: string, list: unknown[]) =>
+      Object.assign(day(raw, date).pools[0], { slots: list });
+    const before = schedule((raw) => {
+      raw.notices = [{ hr: "Nosite kape", en: "Wear caps" }];
+      slots(raw, "26.10.2026", [slot("08:00 - 10:00", "11 pruga")]);
+      slots(raw, "27.10.2026", [slot("08:00 - 12:00", "2 pruge x 50 m")]);
+    });
+    const reworded = (raw: Extraction) => {
+      raw.notices = [{ hr: "Kape su obavezne", en: "Caps are required" }];
+      slots(raw, "26.10.2026", [
+        slot("08:00 - 09:00", "11 staza"),
+        slot("09:00 - 10:00", "11 staza"),
+      ]);
+    };
+    const record = (after: PoolAvailability) => ({
+      id: "1",
+      pool_id: "bazen-iver",
+      observed_at: now,
+      source_changed: true,
+      changes: scheduleChanges(before, after, true, now)!,
+    });
+    const wording = record(
+      schedule((raw) => {
+        reworded(raw);
+        slots(raw, "27.10.2026", [slot("08:00 - 12:00", "2 pruge x 50 m")]);
+      }),
+    );
+    const real = record(
+      schedule((raw) => {
+        reworded(raw);
+        // A gap is a real change, unlike a split at the same minute.
+        slots(raw, "27.10.2026", [
+          slot("08:00 - 10:00", "2 pruge po 50 m"),
+          slot("11:00 - 12:00", "2 pruge po 50 m"),
+        ]);
+      }),
+    );
+    expect(wording.changes.days).toHaveLength(1);
+    const [shown, ...rest] = hoursHistory([wording, real]);
+    expect(rest).toEqual([]);
+    expect(shown.changes.notices).toEqual({ added: [], removed: [] });
+    expect(describeDays(shown.changes.days, false)).toEqual([
+      {
+        dates: ["27.10.2026"],
+        before: ["Main pool: 08:00 - 12:00"],
+        after: ["Main pool: 08:00 - 10:00, 11:00 - 12:00"],
       },
     ]);
   });

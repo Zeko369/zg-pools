@@ -5,7 +5,7 @@ import { getJobReport } from "@/lib/job-report";
 import {
   describeDays,
   getChangeHistory,
-  HISTORY_LIMIT,
+  hoursHistory,
   type ChangeRecord,
 } from "@/lib/change-history";
 import { parseDate } from "@/lib/dates";
@@ -34,7 +34,7 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 const number = (n: number) => n.toLocaleString("en-GB");
-const time = (iso: string | Date | null) =>
+const time = (iso: string | null) =>
   iso
     ? new Date(iso).toLocaleString("en-GB", {
         timeZone: "Europe/Zagreb",
@@ -56,6 +56,12 @@ const statusName: Record<string, string> = {
   running: "Running",
 };
 
+const changeTime = (date: Date) =>
+  date.toLocaleString("en-GB", {
+    timeZone: "Europe/Zagreb",
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const weekday = (date: string) =>
   parseDate(date).toLocaleDateString("en-GB", {
@@ -75,7 +81,15 @@ function ChangeLines({ lines }: { lines: string[] }) {
   );
 }
 
-function ChangeEntry({ entry, open }: { entry: ChangeRecord; open: boolean }) {
+function ChangeEntry({
+  entry,
+  open,
+  lanes,
+}: {
+  entry: ChangeRecord;
+  open: boolean;
+  lanes: boolean;
+}) {
   const { days, alerts, notices } = entry.changes;
   const texts = [
     ["Alert added", alerts.added],
@@ -87,7 +101,7 @@ function ChangeEntry({ entry, open }: { entry: ChangeRecord; open: boolean }) {
   return (
     <details className="change-entry" open={open}>
       <summary>
-        <span className="job-nowrap">{time(entry.observed_at)}</span>
+        <span className="job-nowrap">{changeTime(entry.observed_at)}</span>
         <strong>{pool(entry.pool_id)}</strong>
         <span className="change-summary">
           {[
@@ -111,7 +125,7 @@ function ChangeEntry({ entry, open }: { entry: ChangeRecord; open: boolean }) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {describeDays(days).map((group) => (
+            {describeDays(days, lanes).map((group) => (
               <TableRow key={group.dates[0]}>
                 <TableCell>
                   {group.dates
@@ -145,12 +159,19 @@ function ChangeEntry({ entry, open }: { entry: ChangeRecord; open: boolean }) {
   );
 }
 
-export default async function JobRunsPage() {
+export default async function JobRunsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ changes?: string }>;
+}) {
   if (!(await hasOwnerSession())) redirect("/owner?next=/owner/jobs");
   const [report, history] = await Promise.all([
     getJobReport(),
     getChangeHistory(),
   ]);
+  const allChanges = (await searchParams).changes === "all";
+  const hours = hoursHistory(history);
+  const shown = allChanges ? history : hours;
   const { summary } = report;
   const max = Math.max(
     1,
@@ -179,6 +200,9 @@ export default async function JobRunsPage() {
         <Link href="/owner">Owner access</Link>
         <Link href="/docs">API & MCP</Link>
         <form action="/owner/jobs" method="get">
+          {allChanges ? (
+            <input type="hidden" name="changes" value="all" />
+          ) : null}
           <Button variant="outline" size="sm" type="submit">
             Refresh view
           </Button>
@@ -303,19 +327,48 @@ export default async function JobRunsPage() {
             <h2>Schedule changes</h2>
           </CardTitle>
           <CardDescription>
-            Latest {HISTORY_LIMIT} checks where a pool’s published schedule
-            differed from the previous one. Checks with the same result are not
-            listed.
+            {allChanges
+              ? "Every check whose result differed from the previous one, including reworded notices and lane details."
+              : "Changes to published hours or open/closed status. Reworded notices and lane details are left out."}{" "}
+            Newest first.
           </CardDescription>
+          <nav className="change-filter" aria-label="Schedule changes shown">
+            {(
+              [
+                ["Hours and closures", hours.length, false],
+                ["Everything", history.length, true],
+              ] as const
+            ).map(([label, total, all]) => (
+              <Button
+                key={label}
+                asChild
+                size="sm"
+                variant={all === allChanges ? "secondary" : "ghost"}
+              >
+                <Link
+                  href={`/owner/jobs${all ? "?changes=all" : ""}#changes`}
+                  aria-current={all === allChanges ? "true" : undefined}
+                >
+                  {label} ({number(total)})
+                </Link>
+              </Button>
+            ))}
+          </nav>
         </CardHeader>
         <CardContent>
-          {history.map((entry, index) => (
-            <ChangeEntry key={entry.id} entry={entry} open={index === 0} />
+          {shown.map((entry, index) => (
+            <ChangeEntry
+              key={`${entry.id}:${allChanges}`}
+              entry={entry}
+              open={index === 0}
+              lanes={allChanges}
+            />
           ))}
-          {!history.length ? (
+          {!shown.length ? (
             <p className="jobs-note">
-              No changes recorded yet. The next time a pool’s published hours or
-              notices change, it will appear here.
+              {history.length
+                ? "No changes to hours yet. Other changes are listed under Everything."
+                : "No changes recorded yet. The next time a pool’s published hours or notices change, it will appear here."}
             </p>
           ) : null}
         </CardContent>

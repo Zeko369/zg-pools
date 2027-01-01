@@ -2261,6 +2261,7 @@ input:focus-visible {
 .job-chart-bars { display: flex; align-items: end; justify-content: center; gap: 4px; height: 120px; width: 100%; border-bottom: 1px solid var(--border); }
 .job-chart-bars span { width: min(18px, 40%); border-radius: 3px 3px 0 0; }
 .job-chart-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.change-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0 -4px; }
 .change-entry { border-top: 1px solid var(--border); font-size: 14px; }
 .change-entry:last-child { border-bottom: 1px solid var(--border); }
 .change-entry > summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 2px; cursor: pointer; list-style: none; }

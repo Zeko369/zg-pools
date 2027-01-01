@@ -1297,7 +1297,8 @@ test("owner sees schedule changes, newest first, with the old and new hours", as
     await db.query(
       `INSERT INTO pool_changes (pool_id, previous_source_hash, source_hash, changes, observed_at)
       VALUES ('bazen-jelkovec', 'a', 'a', $1, now() - interval '1 day'),
-             ('bazen-spansko', 'a', 'b', $2, now())`,
+             ('bazen-spansko', 'a', 'b', $2, now()),
+             ('bazen-spansko', 'b', 'c', $3, now() + interval '1 second')`,
       [
         changed("07:00 - 20:00", ["04.01.2027"], []),
         changed(
@@ -1305,6 +1306,7 @@ test("owner sees schedule changes, newest first, with the old and new hours", as
           ["04.01.2027", "06.01.2027"],
           ["Bazen je skraćeno otvoren."],
         ),
+        changed("06:30 - 20:00", [], ["Samo drukčiji tekst."]),
       ],
     );
   } finally {
@@ -1323,15 +1325,13 @@ test("owner sees schedule changes, newest first, with the old and new hours", as
   const entries = page.locator("#changes .change-entry");
   await expect(entries).toHaveCount(2);
   const [latest, older] = [entries.nth(0), entries.nth(1)];
-  await expect(latest.locator("summary")).toContainText(
-    "2 days changed · 1 notice change",
-  );
+  await expect(latest.locator("summary")).toContainText("2 days changed");
   await expect(latest.getByRole("cell")).toHaveText([
     "Mon 04.01., Wed 06.01.",
-    "Main pool: 06:30 - 20:00 (8 pruga)",
-    "Main pool: 06:30 - 13:00 (8 pruga)",
+    "Main pool: 06:30 - 20:00",
+    "Main pool: 06:30 - 13:00",
   ]);
-  await expect(latest).toContainText("Bazen je skraćeno otvoren.");
+  await expect(page.locator("#changes")).not.toContainText("skraćeno");
   await expect(older.locator("summary")).toContainText(
     "Same source, read again",
   );
@@ -1346,6 +1346,18 @@ test("owner sees schedule changes, newest first, with the old and new hours", as
       .locator('[data-slot="table-container"]')
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
+  await page.getByRole("link", { name: "Everything (3)" }).click();
+  await expect(page).toHaveURL(/\?changes=all#changes$/);
+  await expect(entries).toHaveCount(3);
+  await expect(latest).toContainText("Samo drukčiji tekst.");
+  await expect(entries.nth(1).locator("summary")).toContainText(
+    "2 days changed · 1 notice change",
+  );
+  await entries.nth(1).locator("summary").click();
+  await expect(entries.nth(1)).toContainText("06:30 - 13:00 (8 pruga)");
+  await expect(
+    page.getByRole("link", { name: "Hours and closures (2)" }),
+  ).not.toHaveAttribute("aria-current");
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth + 1,
